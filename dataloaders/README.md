@@ -1,14 +1,15 @@
 # 数据集介绍
 
-本目录说明 **SFDA_MIS_TestSys**（Source-Free Domain Adaptation for Medical Image Segmentation Test System）使用的三个医学图像分割数据集。所有原始数据统一存放在 `/data0/grchen/Data/` 下，分别对应 2D 眼底、心脏 MRI 与脑肿瘤 MRI 三类典型任务。
+本目录说明 **SFDA_MIS_TestSys**（Source-Free Domain Adaptation for Medical Image Segmentation Test System）使用的四个医学图像分割数据集。所有原始数据统一存放在 `/data0/grchen/Data/` 下，分别对应 2D 眼底、心脏影像（M&MS / MM-WHS）与脑肿瘤 MRI 等典型任务。
 
 | 数据集 | 模态 | 任务 | 域 / 中心 | 类别 | 本地路径 |
 | --- | --- | --- | --- | --- | --- |
 | Fundus | 2D 彩色眼底照片 | 视盘 / 视杯分割 | 4（+1）个来源域 | disc / cup | `/data0/grchen/Data/Fundus` |
 | M&MS | 短轴心脏 cine-MRI | 心脏结构分割 | A / B / C / D 四个扫描仪中心 | LV / MYO / RV | `/data0/grchen/Data/M&MS` |
+| MM-WHS | 心脏 CT / MRI | 全心脏多结构分割 | CT / MR 两个模态（互为源/目标域） | BG / MYO / LA / LV / AA | `/data0/grchen/Data/mmwhs` |
 | BraTS 2024 Glioma | 多参数脑 MRI（4 模态） | 治疗后胶质瘤亚区分割 | 7 家机构（单库多中心） | NETC / SNFH / ET / RC | `/data0/grchen/Data/BraTs2024_Glioma` |
 
-> 说明：M&MS 与 BraTS 在源域无监督（SFDA）实验中的常用处理为“单个源域 + 多个无标注目标域”，下文分别给出本地数据的域划分、格式、标注编码与推荐用法。
+> 说明：M&MS、MM-WHS 与 BraTS 在源域无监督（SFDA）实验中的常用处理为“单个源域 + 多个无标注目标域”，下文分别给出本地数据的域划分、格式、标注编码与推荐用法。
 
 ---
 
@@ -168,9 +169,100 @@ processed_mms/
 
 ---
 
-## 3. BraTS 2024 Glioma —— 治疗后胶质瘤 MRI 分割
+## 3. MM-WHS —— 多模态全心脏分割（CT / MR）
 
 ### 3.1 任务背景
+
+MM-WHS（Multi-Modality Whole Heart Segmentation）是 MICCAI 2017 挑战赛，共 120 例多模态心脏影像（60 例 CT/CTA + 60 例 MRI），官方训练集为 20 例 CT + 20 例 MR，测试集为 40 例 CT + 40 例 MR。官方标注包含 7 个心脏亚结构；本地 SFDA 版本使用其中 5 类（BG / MYO / LA / LV / AA），是心脏 **CT↔MR 跨模态域适应**的经典基准。
+
+### 3.2 域组成与划分
+
+| 模态 | 本地角色 | 说明 |
+| --- | --- | --- |
+| CT | 源域 / 目标域 | 本地 `ct_train` + `ct_val` |
+| MR | 目标域 / 源域 | 本地 `mr_train` + `mr_val` |
+
+典型 SFDA 设定为 `source=ct, target=mr` 或 `source=mr, target=ct`：源域训练集带标注，目标域训练集只使用图像，目标域 `val` 用于评估。原始患者级 train/val 划分见 `Data/MMWHS/split.json`（每种模态 16 / 4）。
+
+### 3.3 本地切片级目录结构
+
+当前 `SFDA_MIS_TestSys` 使用 `/data0/grchen/Data/mmwhs`（约 6.8 GB），已由 MM-WHS 原始数据经 TFRecord 预处理转为逐切片 `.npy`：
+
+```text
+mmwhs/
+├── ct_train/
+│   ├── ct_train_slice0_img.npy      # (256, 256), float32
+│   ├── ct_train_slice0_label.npy    # (256, 256), uint8, {0,1,2,3,4}
+│   └── ...
+├── ct_val/
+├── mr_train/
+│   └── mr_train_slice0_img.npy ...
+└── mr_val/
+```
+
+| 划分 | 切片数 | 含前景切片数 | 说明 |
+| --- | --- | --- | --- |
+| `ct_train` | 8400 | 4287（51.0%） | CT 源域/目标域训练 |
+| `ct_val` | 1200 | 478（39.8%） | CT 验证/评估 |
+| `mr_train` | 9600 | 6089（63.4%） | MR 源域/目标域训练 |
+| `mr_val` | 2400 | 1520（63.3%） | MR 验证/评估 |
+
+> 切片级版本按 `modality + phase + slice index` 命名，不保留患者 ID；图像与标签通过 `sorted(glob(...))` 按文件名配对。需要患者级划分或原始 NIfTI 时使用 `Data/MMWHS/split.json` 与原始目录。
+
+### 3.4 标签编码与预处理
+
+| 标签值 | 结构 | 说明 |
+| --- | --- | --- |
+| 0 | BG | 背景 |
+| 1 | MYO | 左心室心肌 |
+| 2 | LA | 左心房血腔 |
+| 3 | LV | 左心室血腔 |
+| 4 | AA | 升主动脉 |
+
+- 图像 `.npy` 为单通道 float32，值域大致在 CT `[-2.8, 3.2]`、MR `[-1.8, 4.4]` 内；`dataloaders/mmwhs_dataloader.py` 的 `to_unit_range` 会先按模态区间 clip 并映射到 `[0,1]`，增强后再映射到 `[-1,1]`。
+- 所有图像 resize 到 256×256；灰度图复制为 3 通道，以适配 ImageNet 预训练 backbone。
+- 源域训练使用完整增强（Affine / ElasticTransform / BrightnessContrast / GaussNoise / RandomGamma / CoarseDropout）；target 适配训练只使用外观增强（无几何变换、无 CoarseDropout）；val/test 只做 Resize。
+- `MMWHSDataset_2transform` 为 mean-teacher 提供 weak（仅 Resize）与 strong（适配增强）两个视图。
+
+### 3.5 SFDA 使用建议
+
+- **源域**：一种模态的 `*_train`（带标注）训练 source model。
+- **目标域**：另一种模态的 `*_train`（只用图像，标签不可见）做适配；目标域 `*_val` 用于评估。
+- **当前脚本**：`method/mmwhs/{mt,tent,ccrc,meanpl}.py`，默认 `--data-dir /data0/grchen/Data/mmwhs`，`--source {ct,mr}`、`--target {mr,ct}`。
+- **评估**：5 类 Dice / ASSD / HD95，统一入口为 `utils/metrics.py` 的 `evaluate`。
+
+示例：
+
+```bash
+python method/mmwhs/meanpl.py \
+    --data-dir /data0/grchen/Data/mmwhs \
+    --source ct --target mr \
+    --gpu 0 --note meanpl_ct2mr
+```
+
+### 3.6 本地版本与标签映射注意事项（重要）
+
+`/data0/grchen/Data/` 下存在多个 MM-WHS 版本，混用会导致标签语义错位：
+
+| 路径 | 格式 | 标签映射 | 当前用途 |
+| --- | --- | --- | --- |
+| `Data/mmwhs` | 切片 `.npy`，256×256，flat | **1=MYO, 2=LA, 3=LV, 4=AA** | 当前 `SFDA_MIS_TestSys` 使用 |
+| `Data/processed_MMWHS` | 切片 `.npy`，`images/` + `labels/` 子目录 | 1=AA, 2=LA, 3=LV, 4=MYO（见 `Data/MMWHS/process_dataset.py`） | 旧 CCRC / v1 脚本 |
+| `Data/mmwhs_v2.0` | NIfTI，`ct/mr/{train,test}/{IMG,GT}` | 原始挑战赛标签，需另行映射 | 部分旧脚本 |
+| `Data/MMWHS` | 原始 NIfTI + `split.json` | 原始 7 类 | 预处理源数据 |
+
+> `Data/MMWHS/README.md` 中的标签映射表与 `Data/MMWHS/process_dataset.py` 的 `LABEL_MAP` 存在不一致；若使用 `processed_MMWHS`，建议先做可视化确认。**不要直接混用 `Data/mmwhs` 与 `Data/processed_MMWHS` 的模型权重或标签**：两者的 MYO / AA 标签编号相反，评估会出现类别错配。
+
+### 3.7 参考
+
+- Zhuang, X. et al. *Evaluation of algorithms for multi-modality whole heart segmentation: An open-access grand challenge*. Medical Image Analysis, 2019.
+- 挑战赛官方页面：MM-WHS 2017（MICCAI 2017）。
+
+---
+
+## 4. BraTS 2024 Glioma —— 治疗后胶质瘤 MRI 分割
+
+### 4.1 任务背景
 
 BraTS 2024 是脑肿瘤分割挑战赛（MICCAI 2024）中**首次聚焦治疗后（post-treatment）弥漫性胶质瘤**的分割任务，由 7 家机构贡献约 2200 例回顾性数据。官方使用 4 个多参数 MRI（mpMRI）序列，分割 4 个肿瘤亚区：
 
@@ -186,7 +278,7 @@ BraTS 2024 是脑肿瘤分割挑战赛（MICCAI 2024）中**首次聚焦治疗�
 
 本地路径：`/data0/grchen/Data/BraTs2024_Glioma`（注意目录名实际为下划线 `_`，非 `-`）。
 
-### 3.2 本地数据与统计
+### 4.2 本地数据与统计
 
 ```text
 BraTs2024_Glioma/
@@ -211,12 +303,12 @@ BraTs2024_Glioma/
 
 > 本地为官方数据的 700 例子集（官方完整训练集规模更大）。同一患者存在多个时间点，使用随机划分时务必以**患者为单位**划分，防止同一患者的不同时相同时出现在源域与目标域造成信息泄漏。
 
-### 3.3 SFDA 使用建议
+### 4.3 SFDA 使用建议
 
 - 可构造的域划分示例：按时间点（如源域 = 基线 100，目标域 = 随访 101–109）、按机构或按患者划分；
 - 评估：`metrics/metrics.py` 中 `dice_brats_onehot` / `assd_brats_onehot` / `hd95_brats_onehot` 会把 5 通道预测与标签做 one-hot 对齐，返回 **(NETC, SNFH, ET, RC)** 四个类的逐样本指标（空目标返回 NaN）。
 
-### 3.4 参考
+### 4.4 参考
 
 - 官方数据与比赛页面（Synapse）：<https://www.synapse.org/Synapse:syn53708249/wiki/627500>
 - 挑战赛论文：Correia de Verdier et al., *The 2024 Brain Tumor Segmentation (BraTS) Challenge: Glioma Segmentation on Post-treatment MRI*, arXiv:2405.18368（<https://arxiv.org/abs/2405.18368>）
@@ -224,7 +316,7 @@ BraTs2024_Glioma/
 
 ---
 
-## 4. 评估指标
+## 5. 评估指标
 
 `metrics/metrics.py` 提供以下实现：
 
@@ -235,16 +327,20 @@ BraTs2024_Glioma/
 | `compute_hd95_coefficient(..., spacing_mm=(1.0,1.0))` | 95% Hausdorff 距离（HD95） |
 | `dice_brats_onehot` / `assd_brats_onehot` / `hd95_brats_onehot` | BraTS 5 通道 one-hot 评估，返回 4 个肿瘤亚区指标 |
 
-约定：Dice ↑ 越大越好；ASSD / HD95 ↓ 越小越好。Fundus 与 M&MS 使用二分类/多分类的 2D 指标（可逐切片计算），BraTS 使用 one-hot 包装的 4 类指标。
+约定：Dice ↑ 越大越好；ASSD / HD95 ↓ 越小越好。Fundus、M&MS 与 MM-WHS 使用二分类/多分类指标（可逐切片计算），BraTS 使用 one-hot 包装的 4 类指标。当前 `SFDA_MIS_TestSys` 的 MM-WHS 训练/评估脚本使用 `utils/metrics.py` 的统一 `evaluate` 入口，输出 5 类 Dice / ASSD / HD95。
 
 ---
 
-## 5. 相关脚本
+## 6. 相关脚本
 
 | 路径 | 用途 |
 | --- | --- |
 | `/data0/grchen/dataset_test/mms_deal.py` | M&MS：nii 体积 → `processed_mms` 逐切片 `.npy` |
 | `/data0/grchen/dataset_test/mms_info*.py`、`mms_processed_visualize.py` | M&MS 数据检查与可视化 |
+| `/data0/grchen/Data/PnpAda_release_data/proprecess_dataset.py` | MM-WHS：TFRecord → 当前 `Data/mmwhs` 切片 `.npy` |
+| `/data0/grchen/Data/MMWHS/process_dataset.py` | MM-WHS：原始 NIfTI → `processed_MMWHS`（旧版布局） |
+| `dataloaders/mmwhs_dataloader.py` | MM-WHS 切片级 Dataset（`MMWHSDataset` / `MMWHSDataset_2transform`） |
+| `target_mmwhs.sh` | MM-WHS 的 MT / Tent / CCRC 适配运行脚本 |
 | `/data0/grchen/dataset_test/fundus_info.py` | Fundus ROI 数据检查 |
 | `/data0/grchen/QXF_MMT/dataloaders/mms_dataloader*.py` | M&MS 训练用 Dataset（winadj + 2.5D） |
 | `/data0/grchen/QXF_MMT/dataloaders/fundus_dataloader.py` | Fundus 训练用 Dataset |
@@ -253,9 +349,9 @@ BraTs2024_Glioma/
 
 ---
 
-## 6. 参考资料与检索入口
+## 7. 参考资料与检索入口
 
-- 官网 / 官方页面：见各节“参考”小节（Drishti-GS、REFUGE、IDRiD、M&MS、BraTS 2024 Synapse）。
+- 官网 / 官方页面：见各节“参考”小节（Drishti-GS、REFUGE、IDRiD、M&MS、MM-WHS 2017、BraTS 2024 Synapse）。
 - 知乎、CSDN 上有大量对上述数据集的中文整理（多为官方介绍的转述），可按需检索：
   - 知乎：<https://www.zhihu.com/search?type=content&q=BraTS%202024%20%E8%83%B6%E8%B4%A8%E7%98%A4>、<https://www.zhihu.com/search?type=content&q=%E5%BF%83%E8%84%8F%20M%26MS%20%E6%95%B0%E6%8D%AE%E9%9B%86>、<https://www.zhihu.com/search?type=content&q=%E7%9C%BC%E5%BA%95%20%E8%A7%86%E7%9B%98%20%E8%A7%86%E6%9D%AF%20%E5%88%86%E5%89%B2>
   - CSDN：<https://so.csdn.net/so/search?q=BraTS2024>、<https://so.csdn.net/so/search?q=M%26MS%20%E5%BF%83%E8%84%8F%E5%88%86%E5%89%B2>、<https://so.csdn.net/so/search?q=%E7%9C%BC%E5%BA%95%E8%A7%86%E7%9B%98%E8%A7%86%E6%9D%AF%E5%88%86%E5%89%B2>

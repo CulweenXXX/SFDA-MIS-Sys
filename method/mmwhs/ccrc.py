@@ -209,7 +209,7 @@ def main():
     val_dataset = MMWHSDataset(rootdir=args.data_dir, modality=args.target,
                                 phase='val', mode='adapt')
     if args.source == 'ct':
-        args.model_file = '/data0/grchen/SFDA_MIS_TestSys/logs_train/mmwhs/ct/source_model_mmwhs_ct.pth.tar'
+            args.model_file = '/data0/grchen/SFDA_MIS_TestSys/logs_train/mmwhs/ct/checkpoint_80.pth.tar'
     elif args.source == 'mr':
         args.model_file = '/data0/grchen/SFDA_MIS_TestSys/logs_train/mmwhs/mr/source_model_mmwhs_mr.pth.tar'
 

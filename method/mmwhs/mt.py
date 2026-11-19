@@ -21,7 +21,7 @@ parser.add_argument('--dataset', type=str, default='mmwhs')
 parser.add_argument('--source', type=str, default='ct',choices=['ct','mr'])
 parser.add_argument('--target', type=str, default='mr',choices=['ct','mr'])
 
-parser.add_argument('--batch-size', type=int, default=24)
+parser.add_argument('--batch-size', type=int, default=16)
 parser.add_argument('--skip_empty_slices', type=bool, default=False)
 
 parser.add_argument('--model-ema-rate', type=float, default=0.98)
@@ -172,7 +172,7 @@ def main():
     val_dataset = MMWHSDataset(rootdir=args.data_dir, modality=args.target,
                                 phase='val', mode='adapt')
     if args.source == 'ct':
-        args.model_file = '/data0/grchen/SFDA_MIS_TestSys/logs_train/mmwhs/ct/source_model_mmwhs_ct.pth.tar'
+        args.model_file = '/data0/grchen/SFDA_MIS_TestSys/logs_train/mmwhs/ct/checkpoint_80.pth.tar'
     elif args.source == 'mr':
         args.model_file = '/data0/grchen/SFDA_MIS_TestSys/logs_train/mmwhs/mr/source_model_mmwhs_mr.pth.tar'
 

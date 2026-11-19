@@ -14,7 +14,7 @@ export PYTHONPATH=.
 PYTHON=${PYTHON:-python}
 GPUS=(${GPUS:-0 1 2 3})
 FOLDS=(${FOLDS:-0 1 2 3 4})
-TARGETS=(B C D)
+TARGETS=(B C)
 MODEL_FILE=logs_train/mms/A/source_model_mms.tar
 
 # run_folds <脚本名> <note> [额外参数...]
@@ -56,11 +56,19 @@ for TARGET in "${TARGETS[@]}"; do
     echo "=================================================="
 
     # CCRC
-    echo "========== CCRC (${TARGET}) =========="
-    run_folds ccrc.py "CCRC_noSkip" \
-        --epoch 20 --interval-valid 5 \
+    # echo "========== CCRC (${TARGET}) =========="
+    # run_folds ccrc.py "CCRC_noSkip" \
+    #     --epoch 20 --interval-valid 5 \
+    #     --lr 5e-4 --model-ema-rate 0.98 \
+    #     --skip-empty-slices False
+
+    # EMSC
+    echo "========== EMSC (${TARGET}) =========="
+    run_folds emsc.py "EMSC_noSkip" \
+        --epoch 20 --interval-valid 1 \
         --lr 5e-4 --model-ema-rate 0.98 \
-        --skip-empty-slices False
+        --seg-1 0.3 --seg-2 0.7 --margin 1.0 --beta 0.6 --batch-size 4 \
+        --skip-empty-slices False 
 
     # IPLC
     # echo "========== IPLC (${TARGET}) =========="
@@ -70,25 +78,25 @@ for TARGET in "${TARGETS[@]}"; do
     #     --skip-empty-slices False
 
     # MT
-    echo "========== MT (${TARGET}) =========="
-    run_folds mt.py "MT_noSkip" \
-        --epoch 20 --interval-valid 5 \
-        --lr 5e-4 --model-ema-rate 0.98 --pseudo-label-threshold 0.75 \
-        --skip-empty-slices False
+    # echo "========== MT (${TARGET}) =========="
+    # run_folds mt.py "MT_noSkip" \
+    #     --epoch 20 --interval-valid 5 \
+    #     --lr 5e-4 --model-ema-rate 0.98 --pseudo-label-threshold 0.75 \
+    #     --skip-empty-slices False
 
     # MT98_2stu_2task (meanpl.py)
-    echo "========== MT98_2stu_2task (${TARGET}) =========="
-    run_folds meanpl.py "MT98_双学生_2task_tuned_onlyMean_noSkip" \
-        --epoch 20 --interval-valid 5 \
-        --pl-source mean \
-        --skip-empty-slices False
+    # echo "========== MT98_2stu_2task (${TARGET}) =========="
+    # run_folds meanpl.py "MT98_双学生_2task_tuned_onlyMean_noSkip" \
+    #     --epoch 20 --interval-valid 5 \
+    #     --pl-source mean \
+    #     --skip-empty-slices False
 
     # Tent
-    echo "========== Tent (${TARGET}) =========="
-    run_folds tent.py "Tent_noSkip" \
-        --optimizer SGD --lr 1e-3 --momentum 0.9 --steps 1 \
-        --epoch 1 --interval-valid 1 \
-        --skip-empty-slices False
+    # echo "========== Tent (${TARGET}) =========="
+    # run_folds tent.py "Tent_noSkip" \
+    #     --optimizer SGD --lr 1e-3 --momentum 0.9 --steps 1 \
+    #     --epoch 1 --interval-valid 1 \
+    #     --skip-empty-slices False
 done
 
 echo "All done: targets=${TARGETS[*]}, methods=CCRC,IPLC,MT,MT98_2stu_2task,Tent"

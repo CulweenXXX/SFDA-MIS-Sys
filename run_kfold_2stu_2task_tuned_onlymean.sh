@@ -6,7 +6,7 @@ cd "$(dirname "$0")"
 export PYTHONPATH=.
 
 TARGET=D
-NOTE=MT98_双学生_2task_tuned_onlyMean_noSkip
+NOTE=MT98_双学生_2task_tuned_onlyMean_noSkip_teacher
 EPOCH=20
 INTERVAL_VALID=5
 FOLD_JSON=./kfold_splits/mms/kfold_${TARGET}.json
@@ -29,16 +29,18 @@ run_fold() {
         --note "${NOTE}" \
         --epoch "${EPOCH}" \
         --interval-valid "${INTERVAL_VALID}" \
-        --pl-source mean \
+        --pl-source teacher \
         --skip-empty-slices False
 }
 
 
-run_fold 0 0 &
-run_fold 1 1 &
+run_fold 0 2 &
+run_fold 1 3 &
+wait
+
 run_fold 2 2 &
 run_fold 3 3 &
 wait
 
-run_fold 4 0 &
+run_fold 4 2 &
 wait

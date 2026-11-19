@@ -1,0 +1,1 @@
+mmwhs_normal_v2/mr/checkpoint_60.pth.tar

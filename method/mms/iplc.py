@@ -172,6 +172,7 @@ def random_sample(FG):
     return all_points, all_input_labels
     
 
+@torch.no_grad()
 def generate_sam_pl(probs, images, predictor, num_classes, sample_times):
     """IPLC pseudo-label generation: refine the model argmax mask with SAM-Med2D.
 
