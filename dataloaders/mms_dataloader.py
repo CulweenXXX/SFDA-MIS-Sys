@@ -803,7 +803,7 @@ from torch.utils.data import Dataset
 class niiDataset_2transform_split(Dataset):
     def __init__(self, source_img, source_lab, dataset,
                  phase='train', mode='source',patient_list = None,
-                 ratios=(0.7, 0.1, 0.2), seed=42):
+                 ratios=(0.7, 0.1, 0.2), seed=42, weak_only=False):
         self.dataset = dataset
         self.source_img = source_img
         self.source_lab = source_lab
@@ -811,6 +811,7 @@ class niiDataset_2transform_split(Dataset):
         self.mode = mode            # 'source' / 'target'
         self.ratios = ratios
         self.seed = seed
+        self.weak_only = weak_only  # 训练时是否只返回干净单视图
 
         # 排序，保证三个 split 实例化时文件顺序一致
         nii_names = sorted(os.listdir(source_img))
@@ -897,8 +898,8 @@ class niiDataset_2transform_split(Dataset):
             dtype=torch.float32,
         )
 
-        # ================= 训练：返回两份（弱增强 + 强增强）=================
-        if self.phase == 'train':
+        # ================= 训练：默认返回两份（弱增强 + 强增强）=================
+        if self.phase == 'train' and not self.weak_only:
             A_w = A.copy()
             A_gt_w = A_gt.copy()
 
@@ -925,7 +926,7 @@ class niiDataset_2transform_split(Dataset):
             }
             return sample_w, sample_s
 
-        # ================= 验证 / 测试：只返回一份 =================
+        # ============ 单视图（weak_only 训练 / 验证 / 测试）============
         else:
             A_w = torch.from_numpy(A.copy()).unsqueeze(0).float()
             A_gt_w = torch.from_numpy(A_gt.copy()).unsqueeze(0).float()

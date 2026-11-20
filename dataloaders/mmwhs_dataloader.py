@@ -1,204 +1,228 @@
 import torch.utils.data as data
 import os
-import glob
 import torch
 import numpy as np
-import albumentations as A
+import albumentations
+from albumentations.pytorch.transforms import ToTensorV2
 
 '''
-contour_map = {
-    "bg": 0,
-    "lv_myo": 1,
-    "la_blood": 2,
-    "lv_blood": 3,
-    "aa": 4,
-}
+| 通道 | 内容 | 原始标签值 | 取值 |
+| ---: | --- | ---: | --- |
+| 0 | 灰度图像 | – | 连续值，已最大最小归一化到 `[0, 1]` |
+| 1 | BG（背景） | 0 | 0/1 |
+| 2 | MYO（左心室心肌） | 205 | 0/1 |
+| 3 | LA（左心房血腔） | 420 | 0/1 |
+| 4 | LV（左心室血腔） | 500 | 0/1 |
+| 5 | AA（升主动脉） | 820 | 0/1 |
 '''
+def get_transform(applied_types = None, New_size=(256,256)):
+	if applied_types == None:
+		data_transforms = albumentations.Compose([
+		    albumentations.Resize(New_size[0], New_size[1]),
+		    ToTensorV2()
+		    ])
 
-IMAGE_TAG = 'img'
-LABEL_TAG = 'label'
-MR_MIN, MR_MAX = -1.8, 4.4
-CT_MIN, CT_MAX = -2.8, 3.2
-TARGET_SIZE = 256
+	elif applied_types == "train":
+		data_transforms = albumentations.Compose([
+			albumentations.Resize(New_size[0], New_size[1]),
+			albumentations.RandomResizedCrop(size=(New_size[0], New_size[1]), scale=(0.9, 1.0), ratio=(0.9, 1.1), p=0.25),
+			albumentations.ShiftScaleRotate(shift_limit=0.0625,
+										scale_limit=0.05,
+										rotate_limit=15,
+										p=0.25),
+			albumentations.RandomBrightnessContrast(brightness_limit=0.2, contrast_limit=0.2, p=0.25),
+			albumentations.RandomGamma(gamma_limit=(60,140),p=0.25),
+			albumentations.GaussNoise(std_range = (0.1, 0.3), p=0.25),
+			albumentations.ElasticTransform(p=0.25),
+			ToTensorV2()])
+ 
+	elif applied_types == "val" or applied_types == "test":
+		data_transforms = albumentations.Compose([
+			albumentations.Resize(New_size[0], New_size[1]),
+			ToTensorV2()
+			])
 
-def build_transforms(is_train: bool, use_augment: bool = True):
-    ops = []
-    if is_train and use_augment:
-        ops += [
-            # 几何（合并原 Rotate + Affine）
-            A.Affine(translate_percent=(-0.1, 0.1),
-                     scale=(0.9, 1.1),
-                     rotate=(-15, 15), p=0.5),
-            A.ElasticTransform(alpha=1, sigma=50, p=0.2),
-            # 外观（[0,1] 语义下参数才是正确的）
-            A.RandomBrightnessContrast(brightness_limit=0.2, contrast_limit=0.2, p=0.5),
-            A.GaussNoise(std_range=(0.03, 0.07), p=0.3),
-            A.RandomGamma(gamma_limit=(80, 120), p=0.3),
-            # 遮挡（0 在 [0,1] 下=背景，语义正确）
-            A.CoarseDropout(
-                num_holes_range=(1, 8),
-                hole_height_range=(8, 24),
-                hole_width_range=(8, 24),
-                fill=0, fill_mask=0, p=0.3,
-            ),
-        ]
+	return data_transforms
 
-    ops.append(A.Resize(TARGET_SIZE, TARGET_SIZE))
-    return A.Compose(ops)
+def get_transform_adapt(applied_types = None, New_size=(256,256)):
+    if applied_types == None:
+        data_transforms = albumentations.Compose([
+            albumentations.Resize(New_size[0], New_size[1]),
+            ToTensorV2()
+            ])
+    
+    elif applied_types == "train":
+        data_transforms = albumentations.Compose([
+            albumentations.Resize(New_size[0], New_size[1]),
+            albumentations.RandomBrightnessContrast(brightness_limit=0.1, contrast_limit=0.1, p=0.25),
+            albumentations.RandomGamma(gamma_limit=(80,120),p=0.25),
+            albumentations.GaussNoise(std_range = (0.01, 0.05),p=0.25),
+            ToTensorV2()])
+    
+    elif applied_types == "val" or applied_types == "test":
+        data_transforms = albumentations.Compose([
+            albumentations.Resize(New_size[0], New_size[1]),
+            ToTensorV2()
+            ])
 
-def build_adapt_transforms(is_train: bool):
-    ops = []
-    if is_train:
-        ops += [
-            # 几何（合并原 Rotate + Affine）
-            # A.Affine(translate_percent=(-0.1, 0.1),
-            #          scale=(0.9, 1.1),
-            #          rotate=(-15, 15), p=0.5),
-            # A.ElasticTransform(alpha=1, sigma=50, p=0.2),
-            # 外观（[0,1] 语义下参数才是正确的）
-            A.RandomBrightnessContrast(brightness_limit=0.2, contrast_limit=0.2, p=0.5),
-            A.GaussNoise(std_range=(0.03, 0.07), p=0.3),
-            A.RandomGamma(gamma_limit=(80, 120), p=0.3),
-            # 遮挡（0 在 [0,1] 下=背景，语义正确）
-            # A.CoarseDropout(
-            #     num_holes_range=(1, 8),
-            #     hole_height_range=(8, 24),
-            #     hole_width_range=(8, 24),
-            #     fill=0, fill_mask=0, p=0.3,
-            # ),
-        ]
-
-    ops.append(A.Resize(TARGET_SIZE, TARGET_SIZE))
-    return A.Compose(ops)
-
-def collect_image_label_paths(rootdir, modality, phase):
-    data_dir = os.path.join(rootdir, f'{modality}_{phase}')
-    image_paths = sorted(glob.glob(os.path.join(data_dir, f'*{IMAGE_TAG}*.npy')))
-    label_paths = sorted(glob.glob(os.path.join(data_dir, f'*{LABEL_TAG}*.npy')))
-    return image_paths, label_paths
-
-
-def to_unit_range(img: np.ndarray, modality: str) -> np.ndarray:
-    """clip 到物理范围后映射到 [0,1]，保持非负，兼容 Gamma。"""
-    lo, hi = (MR_MIN, MR_MAX) if modality == 'mr' else (CT_MIN, CT_MAX)
-    img = np.clip(img, lo, hi).astype(np.float32)
-    return (img - lo) / (hi - lo)
+    return data_transforms
 
 class MMWHSDataset(data.Dataset):
-    def __init__(self, rootdir: str, modality: str, phase: str = 'train',
-                 mode: str = 'source'):
+    def __init__(self, rootdir, sites, phase='train',mode = 'source'):
+        '''
+        rootdir: the root dir of the dataset
+        sites: ct or mr or other modalities name
+        dataset_name: dataset name, used for sepecific preprocessing (because different dataset has already preprocessed in different ways)
+                    abdominal: not normalized yet
+                    cardiac: normalized already
+        phase: train or val
+        split_train: whether to split train dataset
+        '''
+
         self.rootdir = rootdir
-        self.modality = modality
+        self.sites = [sites] if isinstance(sites, str) else list(sites)
         self.phase = phase
         self.mode = mode
+        self.all_data_path = []
+        self.name_list = []
 
-        self.all_data_path, self.all_label_path = collect_image_label_paths(
-            rootdir, modality, phase)
+        self.augmenter = get_transform(self.phase, New_size=(256,256))
 
-        # 只有 source 域的训练集做增强；验证/测试/target 只 Resize
-        self.transform = build_transforms(
-            is_train=(phase == 'train'),
-            use_augment=(mode == 'source'),
-        )
+        for site in self.sites:
+            data_dir = os.path.join(self.rootdir,f'{site}_{phase}')
+            for data_name in os.listdir(data_dir):
+                self.name_list.append(data_name)
+                self.all_data_path.append(os.path.join(data_dir,data_name))
+
+        print('before remove empty foreground, len of all_data_path: ', len(self.all_data_path))
+        self.all_data_path = self.remove_empty_foreground(self.all_data_path)
+        print('after remove empty foreground, len of all_data_path: ', len(self.all_data_path))
+
+    def remove_empty_foreground(self, all_data_paths):
+        new_data_paths = []
+        for path in all_data_paths:
+            data = np.load(path)
+            seg = data[:, :, 2:] # non foreground labels
+            if np.sum(seg) > 0:
+                new_data_paths.append(path)
+        return new_data_paths
 
     def __getitem__(self, index):
-        # ---- 读取 ----
-        img = np.load(self.all_data_path[index])
-        lab = np.load(self.all_label_path[index]).astype(np.int64)
+        data = np.load(self.all_data_path[index])
+        name = os.path.basename(self.all_data_path[index])
 
-        # ---- 统一成 [H,W]（单通道），避免 permute 维度坑 ----
-        if img.ndim == 3 and img.shape[-1] == 1:
-            img = img[..., 0]
-
-        # ---- 先到 [0,1]，再增强，最后映射到 [-1,1] ----
-        img = to_unit_range(img, self.modality)             # [0,1]
-        out = self.transform(image=img, mask=lab)
-        img, lab = out['image'], out['mask']                # img: [H,W] 或 [H,W,1]
-
-        img = img.astype(np.float32) * 2.0 - 1.0            # [-1,1]
-
-        # ---- 转 tensor ----
-        if img.ndim == 2:
-            img = img[None, :, :]                           # [1,H,W]
-        else:
-            img = img.transpose(2, 0, 1)                    # [C,H,W]
-        img = torch.from_numpy(np.ascontiguousarray(img)).float()
+        img = (data[:, :, 0]).astype(np.float32)
+        img = img[None, ...]
+        img = img
+        img = np.repeat(img, 3, axis=0).transpose((1,2,0))
         
-        if img.shape[0] == 1:
-            img = img.expand(3, -1, -1)                     # 视图，省内存
+        seg = data[:, :, 1:]
+        for i in range(seg.shape[2]):
+            a = seg[:,:,i]
+            a[a == 1] = i
+        seg = seg.sum(axis=-1)
 
-        lab = torch.as_tensor(lab, dtype=torch.long)
+        if self.phase == 'train' and self.mode == 'source':
+            transformed = self.augmenter(image=img, mask=seg)
+            img = transformed['image']
+            img = img.to(torch.float32)
+            seg = transformed['mask']
+            seg = seg.to(torch.long)
+        else:
+            img = torch.tensor(img.transpose(2, 0, 1), dtype=torch.float32)
+            seg = torch.tensor(seg, dtype=torch.long)
 
-        filename = os.path.splitext(os.path.basename(self.all_data_path[index]))[0]
-        return {'image': img, 'label': lab, 'filename': filename}
+        sample = {
+            'image': img,
+            'label': seg,
+            'img_name': name
+        }
 
+        return sample
+     
     def __len__(self):
         return len(self.all_data_path)
+
 
 class MMWHSDataset_2transform(data.Dataset):
-    """Mean Teacher 数据集：每个样本返回 (weak, strong) 两个视图。
+    def __init__(self, rootdir, sites, phase='train',mode = 'adapt'):
+        '''
+        rootdir: the root dir of the dataset
+        sites: ct or mr or other modalities name
+        dataset_name: dataset name, used for sepecific preprocessing (because different dataset has already preprocessed in different ways)
+                    abdominal: not normalized yet
+                    cardiac: normalized already
+        phase: train or val
+        split_train: whether to split train dataset
+        '''
 
-    weak  : 仅 Resize，供 teacher 生成稳定的伪标签
-    strong: 完整增强，供 student 学习
-    非训练阶段（val/test）weak 与 strong 都只做 Resize。
-    """
-
-    def __init__(self, rootdir: str, modality: str, phase: str = 'train',
-                 mode: str = 'adapt'):
         self.rootdir = rootdir
-        self.modality = modality
+        self.sites = [sites] if isinstance(sites, str) else list(sites)
         self.phase = phase
         self.mode = mode
+        self.all_data_path = []
+        self.name_list = []
 
-        self.all_data_path, self.all_label_path = collect_image_label_paths(
-            rootdir, modality, phase)
+        self.augmenter = get_transform_adapt(self.phase, New_size=(256,256))
 
-        # weak: 只 Resize；strong: 训练集做增强，否则也只 Resize
-        self.weak_transform = build_adapt_transforms(is_train=False)
-        self.strong_transform = build_adapt_transforms(
-            is_train=(phase == 'train')
-        )
+        for site in self.sites:
+            data_dir = os.path.join(self.rootdir,f'{site}_{phase}')
+            for data_name in os.listdir(data_dir):
+                self.name_list.append(data_name)
+                self.all_data_path.append(os.path.join(data_dir,data_name))
 
-    def _to_tensor(self, img, lab):
-        img = img.astype(np.float32) * 2.0 - 1.0            # [-1,1]
+        print('before remove empty foreground, len of all_data_path: ', len(self.all_data_path))
+        self.all_data_path = self.remove_empty_foreground(self.all_data_path)
+        print('after remove empty foreground, len of all_data_path: ', len(self.all_data_path))
 
-        if img.ndim == 2:
-            img = img[None, :, :]                           # [1,H,W]
-        else:
-            img = img.transpose(2, 0, 1)                    # [C,H,W]
-        img = torch.from_numpy(np.ascontiguousarray(img)).float()
-
-        if img.shape[0] == 1:
-            img = img.expand(3, -1, -1)                     # 视图，省内存
-
-        lab = torch.as_tensor(lab, dtype=torch.long)
-        return img, lab
+    def remove_empty_foreground(self, all_data_paths):
+        new_data_paths = []
+        for path in all_data_paths:
+            data = np.load(path)
+            seg = data[:, :, 2:] # non foreground labels
+            if np.sum(seg) > 0:
+                new_data_paths.append(path)
+        return new_data_paths
 
     def __getitem__(self, index):
-        # ---- 读取 ----
-        img = np.load(self.all_data_path[index])
-        lab = np.load(self.all_label_path[index]).astype(np.int64)
+        data = np.load(self.all_data_path[index])
+        name = os.path.basename(self.all_data_path[index])
 
-        # ---- 统一成 [H,W]（单通道），避免 permute 维度坑 ----
-        if img.ndim == 3 and img.shape[-1] == 1:
-            img = img[..., 0]
+        img = (data[:, :, 0]).astype(np.float32)
+        img = img[None, ...]
+        img = img
 
-        # ---- 先到 [0,1]，再分别做弱/强增强，最后映射到 [-1,1] ----
-        img = to_unit_range(img, self.modality)             # [0,1]
+        img = np.repeat(img, 3, axis=0).transpose((1,2,0))
+        
+        seg = data[:, :, 1:]
+        for i in range(seg.shape[2]):
+            a = seg[:,:,i]
+            a[a == 1] = i
+        seg = seg.sum(axis=-1)
 
-        out_w = self.weak_transform(image=img, mask=lab)
-        img_w, lab_w = out_w['image'], out_w['mask']
+        img_w = torch.tensor(img.transpose(2, 0, 1), dtype=torch.float32)
+        seg_w = torch.tensor(seg, dtype=torch.long)
 
-        out_s = self.strong_transform(image=img, mask=lab)
-        img_s, lab_s = out_s['image'], out_s['mask']
+        transformed = self.augmenter(image=img, mask=seg)
+        img = transformed['image']
+        img = img.to(torch.float32)
+        seg = transformed['mask']
+        seg = seg.to(torch.long)
 
-        img_w, lab_w = self._to_tensor(img_w, lab_w)
-        img_s, lab_s = self._to_tensor(img_s, lab_s)
+        sample_w = {
+            'image': img_w,
+            'label': seg_w,
+            'img_name': name
+        }
 
-        filename = os.path.splitext(os.path.basename(self.all_data_path[index]))[0]
-        sample_w = {'image': img_w, 'label': lab_w, 'filename': filename}
-        sample_s = {'image': img_s, 'label': lab_s, 'filename': filename}
+        sample_s = {
+            'image': img,
+            'label': seg,
+            'img_name': name
+        }
+
         return sample_w, sample_s
-
+     
     def __len__(self):
         return len(self.all_data_path)
+

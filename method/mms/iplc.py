@@ -325,11 +325,11 @@ def adapt_epoch(model, optims, train_loader, args):
     predictor = get_sam_predictor(args)
     total_loss = 0.0
     num_batches = 0
-    for sample_w, sample_s in train_loader:
+    for sample in train_loader:
         enc_opt.zero_grad()
         dec_opt.zero_grad()
 
-        imgs = sample_w['image']
+        imgs = sample['image']
         if torch.cuda.is_available():
             imgs = imgs.cuda()
 
@@ -404,7 +404,7 @@ def main():
 
     dataset_train = mms_dataloader.niiDataset_2transform_split(source_img=img_dir, source_lab=lab_dir,
                                                          dataset=args.dataset, phase='train', mode='target',
-                                                         patient_list=train_patients)
+                                                         patient_list=train_patients, weak_only=True)
     dataset_val = mms_dataloader.niiDataset_2transform_split(source_img=img_dir, source_lab=lab_dir,
                                                          dataset=args.dataset, phase='val', mode='target',
                                                          patient_list=val_patients)

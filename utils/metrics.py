@@ -1,3 +1,5 @@
+import os
+import re
 import torch
 import numpy as np
 import surface_distance as surfdist
@@ -123,38 +125,136 @@ def collect_predictions_mms(model, val_loader, skip_empty_slices=True):
     model.train()
     return pred_results_list, gt_segs_list, spacing_list
 
-def collect_predictions_pnp(model, data_loader,skip_empty_slices=False):
+
+def _extract_batch(sample):
+    """兼容 dict / tuple 两种 dataloader 返回格式。"""
+    if isinstance(sample, dict):
+        return (sample['image'], sample['label'],
+                sample.get('img_name', sample.get('case_name')),
+                sample.get('spacing'))
+    image, label = sample[0], sample[1]
+    names = sample[2] if len(sample) > 2 else None
+    spacing = sample[3] if len(sample) > 3 else None
+    return image, label, names, spacing
+
+
+def _as_spacing(spacing):
+    if spacing is None:
+        return None
+    if torch.is_tensor(spacing):
+        spacing = spacing.detach().cpu().numpy()
+    try:
+        spacing = np.asarray(spacing, dtype=np.float64).reshape(-1)
+    except (TypeError, ValueError):
+        return None
+    if spacing.size < 3:
+        return None
+    return tuple(float(v) for v in spacing[:3])
+
+
+_SLICE_RE = re.compile(r'^(?P<case>.+)_(?P<idx>\d+)$')
+
+
+def _parse_case_slice(name):
+    """把切片名解析成 (病例名, 切片序号)。
+
+    - ct_train_1003_image_0000.npy -> ('ct_1003', 0)   # MM-WHS
+    - 0002_23.npz                  -> ('0002', 23)     # Abdomen
+    - 其他无法解析的名字            -> (stem, 0)
+    """
+    stem = os.path.basename(str(name))
+    for ext in ('.npy', '.npz'):
+        if stem.endswith(ext):
+            stem = stem[:-len(ext)]
+            break
+    parts = stem.split('_')
+    if len(parts) >= 5 and parts[3] == 'image':
+        try:
+            return '{}_{}'.format(parts[0], parts[2]), int(parts[4])
+        except ValueError:
+            pass
+    m = _SLICE_RE.match(stem)
+    if m:
+        return m.group('case'), int(m.group('idx'))
+    return stem, 0
+
+
+def _collect_predictions_by_case(model, val_loader, skip_empty_slices=True):
+    """按病例把 2D 切片预测拼回 3D volume（MM-WHS / Abdomen 共用）。
+
+    返回 (pred_list, gt_list, spacing_list)：
+    - pred: [C, H, W, D] logits
+    - gt:   [H, W, D] 整数标签图
+    - spacing: [H, W, D] 轴序的 (sp_y, sp_x, sp_z)，未知时为 None
+
+    数据集按 2D 切片返回，需要根据 img_name 里的患者 ID 与切片序号把切片
+    重新拼回 volume，并按 slice_idx 排序，不能依赖 batch 内顺序。
+    """
     model.eval()
-    # 用 List 收集所有的 Batch
-    all_preds = []
-    all_gts = []
-    
+    try:
+        device = next(model.parameters()).device
+    except StopIteration:
+        device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
+
+    case_slices = {}    # case_name -> [(slice_idx, pred, gt), ...]
+    case_spacing = {}
+
     with torch.no_grad():
-        for sample in data_loader:
-            data = sample['image'].cuda()
-            target_map = sample['label']
-            
-            # 获取网络输出并转类别 [B, C, H, W] -> [B, H, W]
-            predictions = _model_logits(model, data)
-            pred_cls = predictions.detach().cpu()
-            gt_cls = target_map.cpu()
+        for sample in val_loader:
+            image, label, names, spacing = _extract_batch(sample)
+            if names is None:
+                names = [str(i) for i in range(image.shape[0])]
+            elif isinstance(names, str):
+                names = [names]
 
-            all_preds.append(pred_cls)
-            all_gts.append(gt_cls)
-            
-    # 在切片维度（维度0）拼接
-    # 假设 loader 是严格按顺序读取的，拼接后就是完整的 3D 体积
-    pred_vol = torch.cat(all_preds, dim=0)   # [N*600, H, W]
-    gt_vol   = torch.cat(all_gts,   dim=0)
-    
-    pred_cases = list(torch.split(pred_vol, 600, dim=0))   # list of [600, H, W]
-    gt_cases   = list(torch.split(gt_vol,   600, dim=0))
+            spacing = _as_spacing(spacing)
+            is_volume = image.dim() == 5
+            if is_volume:
+                B, C, D, H, W = image.shape
+                image = image.permute(0, 2, 1, 3, 4).contiguous().view(B * D, C, H, W)
+                if label.dim() == 5:
+                    label = label.permute(0, 2, 1, 3, 4).contiguous().view(B * D, H, W)
+                else:
+                    label = label.reshape(B * D, H, W)
+            else:
+                B, D = image.shape[0], 1
 
-    pred_results_list = [p.permute(1, 2, 3, 0).contiguous() for p in pred_cases]   # [C,H,W,N_i]
-    gt_segs_list   = [g.permute(1, 2, 0).contiguous()    for g in gt_cases]     # [H,W,N_i]
+            predictions = _model_logits(model, image.to(device)).detach().cpu()
+            target_map = label.detach().cpu().long()
+
+            for b in range(B):
+                case_name, base_idx = _parse_case_slice(names[b])
+                case_spacing.setdefault(case_name, spacing)
+                for d in range(D):
+                    flat = b * D + d
+                    if skip_empty_slices and target_map[flat].sum() == 0:
+                        continue
+                    idx = base_idx + d if is_volume else base_idx
+                    case_slices.setdefault(case_name, []).append(
+                        (idx, predictions[flat], target_map[flat]))
+
+    pred_results_list = []
+    gt_segs_list = []
+    spacing_list = []
+    for case_name in sorted(case_slices):
+        slices = sorted(case_slices[case_name], key=lambda item: item[0])
+        pred_results_list.append(torch.stack([item[1] for item in slices], dim=-1))
+        gt_segs_list.append(torch.stack([item[2] for item in slices], dim=-1))
+        spacing_list.append(case_spacing.get(case_name))
 
     model.train()
-    return pred_results_list, gt_segs_list
+    return pred_results_list, gt_segs_list, spacing_list
+
+
+def collect_predictions_mmwhs(model, val_loader, skip_empty_slices=True):
+    """MM-WHS：按病例拼回 3D volume 后评估。"""
+    return _collect_predictions_by_case(model, val_loader, skip_empty_slices)
+
+
+def collect_predictions_abdomen(model, val_loader, skip_empty_slices=True):
+    """Abdomen：按患者把 2D 切片拼回 3D volume，与 SFDA 的 3D 评估口径一致。"""
+    return _collect_predictions_by_case(model, val_loader, skip_empty_slices)
+
 
 def _to_index_volume(pred, gt):
     if torch.is_tensor(pred):
