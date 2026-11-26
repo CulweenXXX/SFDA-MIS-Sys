@@ -35,6 +35,8 @@ parser.add_argument('--fold-json', type=str, default=None,
                     help='K-fold 划分文件路径，如 ./kfold_splits/mms/kfold_D.json')
 parser.add_argument('--fold-id', type=int, default=None,
                     help='当前折号（0 ~ K-1）')
+parser.add_argument('--out-root', type=str, default=None,
+                    help='日志根目录；默认 <project>/logs_target，可指定为项目根目录的 logs_target')
 
 parser.add_argument('--cons-lambda',type=float,default=1.0)
 parser.add_argument('--skip-empty-slices', type=str2bool, default=False,
@@ -233,7 +235,11 @@ def main():
         fold_dir = 'full'
 
     here = osp.dirname(osp.dirname(osp.dirname(osp.abspath(__file__))))
-    args.out = osp.join(here, 'logs_target', args.dataset, args.target,
+    if args.out_root is not None:
+        out_base = osp.abspath(args.out_root)
+    else:
+        out_base = osp.join(here, 'logs_target')
+    args.out = osp.join(out_base, args.dataset, args.target,
                     args.note, fold_dir)
     if not osp.exists(args.out):
         os.makedirs(args.out)

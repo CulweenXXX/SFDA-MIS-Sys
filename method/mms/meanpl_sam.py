@@ -53,12 +53,10 @@ parser.add_argument('--skip-empty', action='store_true',
                     help='drop slices with no foreground in the pseudo label')
 parser.add_argument('--skip-empty-slices', type=str2bool, default=False,
                     help='skip slices without foreground GT during evaluation')
-parser.add_argument('--pl-source', type=str, default='teacher', choices=['teacher', 'mean'],
+parser.add_argument('--pl-source', type=str, default='mean', choices=['teacher', 'mean'],
                     help='pseudo-label source: teacher or mean of teacher+students')
 
 # ---------------- SAM-Med2D asymmetric supervision (O1) ----------------
-parser.add_argument('--use-sam', type=str2bool, default=False,
-                    help='give S1 a second supervision signal from SAM-refined PL')
 parser.add_argument('--sam-code-root', type=str, default='/data0/grchen/SFDA_MIS_TestSys/external',
                     help='dir that directly contains the segment_anything package')
 parser.add_argument('--sam-model-file', type=str,
@@ -66,10 +64,8 @@ parser.add_argument('--sam-model-file', type=str,
                     help='SAM-Med2D checkpoint path')
 parser.add_argument('--sample-times', type=int, default=3,
                     help='SAM sampling times per slice')
-parser.add_argument('--sam-loss-weight', type=float, default=0.2,
+parser.add_argument('--sam-loss-weight', type=float, default=0.05,
                     help='weight of the entropy-weighted dice loss on the SAM PL (S1 only)')
-parser.add_argument('--sam-warmup-epochs', type=int, default=0,
-                    help='epochs to wait before enabling SAM supervision')
 args = parser.parse_args()
 
 import os
@@ -416,7 +412,10 @@ def adapt_epoch(epoch, model_t, model_s1, model_s2, beta,
         prob_t = F.softmax(logits_t, 1)
         prob_s1_w = F.softmax(logits_s1_w, 1)
         prob_s2_w = F.softmax(logits_s2_w, 1)
-        prob_pl = (prob_t + prob_s1_w + prob_s2_w) / 3.0
+        if args.pl_source == 'mean':
+            prob_pl = (prob_t + prob_s1_w + prob_s2_w) / 3.0
+        else:
+            prob_pl = prob_t
         pseudo_label = prob_pl.argmax(1)
 
         gamma = 0.5
@@ -479,18 +478,16 @@ def adapt_epoch(epoch, model_t, model_s1, model_s2, beta,
         #     S1's second signal: entropy-weighted Dice against a
         #     SAM-refined pseudo label.  S2 keeps the consensus label.
         # --------------------------------------------------
-        loss_sam = logits_s1_w.new_zeros(())
-        if args.use_sam and epoch >= args.sam_warmup_epochs:
-            predictor = get_sam_predictor(args)
-            with torch.no_grad():
-                sam_pl_np, sam_w_np = generate_sam_pl(
-                    prob_pl.detach().cpu().numpy(), imgs_w,
-                    predictor, NUM_CLASSES, args.sample_times)
-            sam_pl = torch.from_numpy(sam_pl_np).float().to(prob_pl.device)
-            sam_w = torch.from_numpy(sam_w_np).float().to(prob_pl.device)
-            loss_sam = weighted_dice_loss(prob_s1_w, sam_pl, sam_w)
-            sam_loss_sum += args.sam_loss_weight * loss_sam.item()
-            sam_steps += 1
+        predictor = get_sam_predictor(args)
+        with torch.no_grad():
+            sam_pl_np, sam_w_np = generate_sam_pl(
+                prob_pl.detach().cpu().numpy(), imgs_w,
+                predictor, NUM_CLASSES, args.sample_times)
+        sam_pl = torch.from_numpy(sam_pl_np).float().to(prob_pl.device)
+        sam_w = torch.from_numpy(sam_w_np).float().to(prob_pl.device)
+        loss_sam = weighted_dice_loss(prob_s1_w, sam_pl, sam_w)
+        sam_loss_sum += args.sam_loss_weight * loss_sam.item()
+        sam_steps += 1
 
         loss_s1 = loss_ce_s1 + args.sam_loss_weight * loss_sam
         loss_s2 = loss_ce_s2 + args.cons_lambda * loss_cons_s2
@@ -573,7 +570,7 @@ def main():
         assert len(set(val_patients)   & set(test_patients)) == 0
         print('✅ no patient overlap')
 
-        fold_dir = f'fold{args.fold_id}'
+        fold_dir = f'fold_{args.fold_id}'
     else:
         train_patients = None
         val_patients   = None
@@ -666,10 +663,6 @@ def main():
     args.out_file.write(log_str + '\n')
     args.out_file.flush()
 
-    sam_log = ('==> S1 SAM-Med2D supervision: use_sam {} weight {:.3f} '
-               'warmup {} sample_times {}'.format(
-                   args.use_sam, args.sam_loss_weight, args.sam_warmup_epochs,
-                   args.sample_times))
     if args.ema_beta_mode == 'fixed':
         beta_desc = '0.500 (fixed)'
     else:
@@ -679,7 +672,7 @@ def main():
                          args.ema_beta_warmup_epochs, args.ema_beta_momentum))
     beta_log = ('==> teacher EMA: alpha {:.3f} beta_mode {} beta {}'.format(
         args.model_ema_rate, args.ema_beta_mode, beta_desc))
-    for _line in (sam_log, beta_log):
+    for _line in (beta_log,):
         print(_line)
         args.out_file.write(_line + '\n')
     args.out_file.flush()

@@ -7,19 +7,12 @@ cd "$(dirname "$0")"
 export PYTHONPATH=.
 
 OUT_ROOT=${OUT_ROOT:-"$(pwd)/logs_target"}
-TARGETS=${TARGETS:-"C D"}
+TARGETS=${TARGETS:-"D"}
 NOTE=${NOTE:-MT98_2stu_gate_feat_sam}
 EPOCH=${EPOCH:-20}
 INTERVAL_VALID=${INTERVAL_VALID:-5}
-USE_SAM=${USE_SAM:-1}
 SAM_WEIGHT=${SAM_WEIGHT:-0.05}
 SAMPLE_TIMES=${SAMPLE_TIMES:-3}
-SAM_WARMUP_EPOCHS=${SAM_WARMUP_EPOCHS:-0}
-EMA_BETA_MODE=${EMA_BETA_MODE:-loss}
-EMA_BETA_MIN=${EMA_BETA_MIN:-0.3}
-EMA_BETA_MAX=${EMA_BETA_MAX:-0.7}
-EMA_BETA_WARMUP=${EMA_BETA_WARMUP:-0}
-EMA_BETA_MOMENTUM=${EMA_BETA_MOMENTUM:-0.5}
 MODEL_FILE=${MODEL_FILE:-logs_train/mms/A/checkpoint_80.pth.tar}
 
 # run_fold <target> <fold> <gpu>
@@ -38,15 +31,8 @@ run_fold() {
         --note "${NOTE}" \
         --epoch "${EPOCH}" \
         --interval-valid "${INTERVAL_VALID}" \
-        --use-sam "${USE_SAM}" \
         --sam-loss-weight "${SAM_WEIGHT}" \
         --sample-times "${SAMPLE_TIMES}" \
-        --sam-warmup-epochs "${SAM_WARMUP_EPOCHS}" \
-        --ema-beta-mode "${EMA_BETA_MODE}" \
-        --ema-beta-min "${EMA_BETA_MIN}" \
-        --ema-beta-max "${EMA_BETA_MAX}" \
-        --ema-beta-warmup-epochs "${EMA_BETA_WARMUP}" \
-        --ema-beta-momentum "${EMA_BETA_MOMENTUM}" \
         --pl-source mean
 }
 

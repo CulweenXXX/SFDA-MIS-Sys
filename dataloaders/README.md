@@ -1,6 +1,6 @@
 # 数据集介绍
 
-本目录说明 **SFDA_MIS_TestSys**（Source-Free Domain Adaptation for Medical Image Segmentation Test System）使用的四个医学图像分割数据集。所有原始数据统一存放在 `/data0/grchen/Data/` 下，分别对应 2D 眼底、心脏影像（M&MS / MM-WHS）与脑肿瘤 MRI 等典型任务。
+本目录说明 **SFDA_MIS_TestSys**（Source-Free Domain Adaptation for Medical Image Segmentation Test System）使用的五个医学图像分割数据集。所有原始数据统一存放在 `/data0/grchen/Data/` 下，分别对应 2D 眼底、心脏影像（M&MS / MM-WHS）、脑肿瘤 MRI 与腹部多器官 CT/MRI 等典型任务。
 
 | 数据集 | 模态 | 任务 | 域 / 中心 | 类别 | 本地路径 |
 | --- | --- | --- | --- | --- | --- |
@@ -8,8 +8,11 @@
 | M&MS | 短轴心脏 cine-MRI | 心脏结构分割 | A / B / C / D 四个扫描仪中心 | LV / MYO / RV | `/data0/grchen/Data/M&MS` |
 | MM-WHS | 心脏 CT / MRI | 全心脏多结构分割 | CT / MR 两个模态（互为源/目标域） | BG / MYO / LA / LV / AA | `/data0/grchen/Data/mmwhs` |
 | BraTS 2024 Glioma | 多参数脑 MRI（4 模态） | 治疗后胶质瘤亚区分割 | 7 家机构（单库多中心） | NETC / SNFH / ET / RC | `/data0/grchen/Data/BraTs2024_Glioma` |
+| Abdomen | 腹部 CT / MRI | 腹部四器官分割 | CT（BTCV）/ MR（CHAOS）两个模态（互为源/目标域） | BG / spleen / right kidney / left kidney / liver | `/data0/grchen/Data/Abdomen` |
 
-> 说明：M&MS、MM-WHS 与 BraTS 在源域无监督（SFDA）实验中的常用处理为“单个源域 + 多个无标注目标域”，下文分别给出本地数据的域划分、格式、标注编码与推荐用法。
+> 说明：M&MS、MM-WHS、BraTS 与 Abdomen 在源域无监督（SFDA）实验中的常用处理为“单个源域 + 多个无标注目标域”，下文分别给出本地数据的域划分、格式、标注编码与推荐用法。
+>
+> 论文写作可直接引用的数据集说明卡片： [`dataset_fundus.md`](dataset_fundus.md)、[`dataset_mms.md`](dataset_mms.md)、[`dataset_mmwhs.md`](dataset_mmwhs.md)、[`dataset_brats2024_glioma.md`](dataset_brats2024_glioma.md)、[`dataset_abdomen.md`](dataset_abdomen.md)。
 
 ---
 
@@ -316,7 +319,106 @@ BraTs2024_Glioma/
 
 ---
 
-## 5. 评估指标
+## 5. Abdomen —— 腹部多器官 CT / MRI 分割
+
+### 5.1 任务背景
+
+腹部多器官分割是医学图像分割的经典任务，也是跨模态域适应（CT ↔ MRI）的常用基准。本地版本使用 **BTCV CT** 与 **CHAOS MRI** 两个公开数据集，统一为 4 类器官（脾、右肾、左肾、肝），互为源/目标域，用于源域无监督域适应实验。
+
+数据来源：由 **DFG**（Dual Feature Guided）工作整理发布（IEEE TMI 2025），使用其 `SymmAdapt` 公开数据（来源登记见 `/data0/grchen/Data/Abdomen/数据来源说明.txt`）：
+
+- 原始项目：<https://github.com/tal-grossman/SymmAdapt_public>
+- 关联工作：DFG（Dual Feature Guided auto-prompting，SFDA 方法），<https://github.com/xmed-lab/DFG>
+
+### 5.2 域组成与标签
+
+| 模态 | 本地目录 | 来源数据集 | 说明 |
+| --- | --- | --- | --- |
+| MRI | `MR` | CHAOS | 腹部 MRI，目标域 / 源域均可 |
+| CT | `CT` | BTCV | 腹部 CT，目标域 / 源域均可 |
+
+分割目标为 4 个器官：
+
+| 标签值 | 结构 | 说明 |
+| --- | --- | --- |
+| 1 | spleen | 脾 |
+| 2 | right kidney | 右肾 |
+| 3 | left kidney | 左肾 |
+| 4 | liver | 肝 |
+| 0 | BG | 背景 |
+
+> 该标签编码与 `dataloaders/abdomen_dataloader.py` 顶部注释及 CSV 索引中的 `label` 列一致（注意 Kaggle BTCV 常见的 “1=spleen, 2=liver…” 编号不同，不要混用）。
+
+### 5.3 本地目录结构与统计
+
+`/data0/grchen/Data/Abdomen`（约 2.1 GB）：
+
+```text
+Abdomen/
+├── 数据来源说明.txt               # 原始来源登记（SymmAdapt / DFG）
+├── data_info_ct.ipynb             # CT 数据检查 notebook
+├── data_info_mr.ipynb             # MR 数据检查 notebook
+├── dataloaders/                   # 随数据分发的 Dataset 参考实现
+├── MR/
+│   ├── train/*.npz                # CHAOS MRI 逐切片
+│   ├── train_index.csv            # dataset,id,slice,type,task,organ,label,npz_file
+│   ├── test/*.npz
+│   └── test_index.csv
+└── CT/
+    ├── train/*.npz                # BTCV CT 逐切片
+    ├── train_index.csv
+    ├── test/*.npz
+    └── test_index.csv
+```
+
+本地统计（逐切片，患者级 train/test 已划分）：
+
+| 模态 | 划分 | 切片数 | 患者数 | 来源 |
+| --- | --- | --- | --- | --- |
+| MR（CHAOS） | train | 393 | 16 | CHAOS |
+| MR（CHAOS） | test | 99 | 4 | CHAOS |
+| CT（BTCV） | train | 680 | 24 | BTCV |
+| CT（BTCV） | test | 198 | 6 | BTCV |
+
+### 5.4 数据格式与预处理
+
+- **文件**：`<模态>/<train|test>/<patientID>_<slice>.npz`（CT 如 `0001_14.npz`，MR 如 `IMG-0001-21_0.npz`）。
+- **键**：`image`、`label`（与来源说明一致）。
+  - `image`：`(256, 256, 3)`，float，灰度复制为 3 通道，值域约 `[0, 1]`；
+  - `label`：`(256, 256)`，`uint8`，取值 `{0,1,2,3,4}`。
+- **索引 CSV**：每行对应一个（切片, 器官）记录，列为 `dataset,id,slice,type,task,organ,label,npz_file`；同一 `npz_file` 会因包含多个器官而重复出现，可用于筛选含特定器官的切片。
+- 图像已 resize 到 256×256 并归一化到 `[0,1]`，训练脚本一般只做增强，无需再做窗宽/窗位处理。
+
+### 5.5 Dataset 用法（`dataloaders/abdomen_dataloader.py`）
+
+```python
+from dataloaders.abdomen_dataloader import AbdomenDataset, AbdomenDataset_2transform
+
+# sites：'MR' / 'CT'（或列表），phase：'train' / 'test'
+ds = AbdomenDataset('/data0/grchen/Data/Abdomen', sites='CT', phase='train', mode='source')
+```
+
+- 路径规则：`os.path.join(rootdir, site, phase)`，即 `.../Abdomen/CT/train`。
+- `AbdomenDataset`：`mode='source'` 且 `phase='train'` 时使用完整几何+外观增强（Resize / RandomResizedCrop / ShiftScaleRotate / BrightnessContrast / Gamma）；其余情况仅 Resize。
+- `AbdomenDataset_2transform`：使用 `get_transform_adapt`（仅外观增强），返回 weak/strong 两个视图 `(sample_w, sample_s)`，适合 mean-teacher 类方法。
+- 返回字典：`{'image', 'label', 'img_name'}`；图像在 `__getitem__` 中转为 `float32` / `CHW`，标签转为 `long`。
+
+### 5.6 SFDA 使用建议
+
+- **源域**：一种模态的 `train`（带标注）训练 source model；**目标域**：另一模态的 `train`（只用图像）做适配。
+- **评估**：目标模态的 `test` 划分带标注，可直接计算 4 类 Dice / ASSD / HD95。
+- **典型设定**：`source=CT, target=MR` 或 `source=MR, target=CT`。
+- 注意：`train_index.csv` / `test_index.csv` 为“切片-器官”级索引，按切片统计时需按 `npz_file` 去重。
+
+### 5.7 参考
+
+- DFG 官方代码：<https://github.com/xmed-lab/DFG>；SymmAdapt 数据/代码：<https://github.com/tal-grossman/SymmAdapt_public>
+- CHAOS 挑战赛：Kavur et al., *CHAOS Challenge – Combined (CT-MR) Healthy Abdominal Organ Segmentation*, Medical Image Analysis, 2021。
+- BTCV（Beyond the Cranial Vault）腹部多器官分割：Landman et al., MICCAI 2015 workshop。
+
+---
+
+## 6. 评估指标
 
 `metrics/metrics.py` 提供以下实现：
 
@@ -327,11 +429,11 @@ BraTs2024_Glioma/
 | `compute_hd95_coefficient(..., spacing_mm=(1.0,1.0))` | 95% Hausdorff 距离（HD95） |
 | `dice_brats_onehot` / `assd_brats_onehot` / `hd95_brats_onehot` | BraTS 5 通道 one-hot 评估，返回 4 个肿瘤亚区指标 |
 
-约定：Dice ↑ 越大越好；ASSD / HD95 ↓ 越小越好。Fundus、M&MS 与 MM-WHS 使用二分类/多分类指标（可逐切片计算），BraTS 使用 one-hot 包装的 4 类指标。当前 `SFDA_MIS_TestSys` 的 MM-WHS 训练/评估脚本使用 `utils/metrics.py` 的统一 `evaluate` 入口，输出 5 类 Dice / ASSD / HD95。
+约定：Dice ↑ 越大越好；ASSD / HD95 ↓ 越小越好。Fundus、M&MS、MM-WHS 与 Abdomen 使用二分类/多分类指标（可逐切片计算），BraTS 使用 one-hot 包装的 4 类指标。当前 `SFDA_MIS_TestSys` 的 MM-WHS 训练/评估脚本使用 `utils/metrics.py` 的统一 `evaluate` 入口，输出 5 类 Dice / ASSD / HD95。
 
 ---
 
-## 6. 相关脚本
+## 7. 相关脚本
 
 | 路径 | 用途 |
 | --- | --- |
@@ -340,6 +442,8 @@ BraTs2024_Glioma/
 | `/data0/grchen/Data/PnpAda_release_data/proprecess_dataset.py` | MM-WHS：TFRecord → 当前 `Data/mmwhs` 切片 `.npy` |
 | `/data0/grchen/Data/MMWHS/process_dataset.py` | MM-WHS：原始 NIfTI → `processed_MMWHS`（旧版布局） |
 | `dataloaders/mmwhs_dataloader.py` | MM-WHS 切片级 Dataset（`MMWHSDataset` / `MMWHSDataset_2transform`） |
+| `dataloaders/abdomen_dataloader.py` | Abdomen 切片级 Dataset（`AbdomenDataset` / `AbdomenDataset_2transform`） |
+| `/data0/grchen/Data/Abdomen/dataloaders/dataloaders.py` | Abdomen 随数据分发的参考 Dataset |
 | `target_mmwhs.sh` | MM-WHS 的 MT / Tent / CCRC 适配运行脚本 |
 | `/data0/grchen/dataset_test/fundus_info.py` | Fundus ROI 数据检查 |
 | `/data0/grchen/QXF_MMT/dataloaders/mms_dataloader*.py` | M&MS 训练用 Dataset（winadj + 2.5D） |
@@ -349,7 +453,7 @@ BraTs2024_Glioma/
 
 ---
 
-## 7. 参考资料与检索入口
+## 8. 参考资料与检索入口
 
 - 官网 / 官方页面：见各节“参考”小节（Drishti-GS、REFUGE、IDRiD、M&MS、MM-WHS 2017、BraTS 2024 Synapse）。
 - 知乎、CSDN 上有大量对上述数据集的中文整理（多为官方介绍的转述），可按需检索：

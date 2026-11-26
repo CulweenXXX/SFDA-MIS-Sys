@@ -31,11 +31,15 @@ parser.add_argument('--note', type=str, default='descript')
 parser.add_argument('--interval-valid',type=int,default=1)
 parser.add_argument('--skip-empty-slices', type=str2bool, default=False,
                     help='skip slices without foreground GT during evaluation')
+parser.add_argument('--pl-source', type=str, default='teacher', choices=['teacher', 'mean'],
+                    help='pseudo-label source: teacher or mean of teacher+students')
 
 parser.add_argument('--fold-json', type=str, default=None,
                     help='K-fold 划分文件路径，如 kfold_splits/mms/kfold_B.json')
 parser.add_argument('--fold-id', type=int, default=None,
                     help='当前折号（0 ~ K-1）')
+parser.add_argument('--out-root', type=str, default=None,
+                    help='日志根目录；默认 <project>/logs_target，可指定为项目根目录的 logs_target')
 args = parser.parse_args()
 
 import os
@@ -153,8 +157,16 @@ def adapt_epoch(model_t, model_s, optim, train_loader, args):
 
         ###softmax
         # predictions_stu_s_softmax: Tensor = F.softmax(predictions_stu_s, dim=1)
-        predictions_tes_w_softmax: Tensor = F.softmax(predictions_tea_w, dim=1)
-        pseudo_label = torch.argmax(predictions_tes_w_softmax,dim=1)
+        # predictions_tes_w_softmax: Tensor = F.softmax(predictions_tea_w, dim=1)
+
+        prob_t = F.softmax(predictions_tea_w, dim=1)
+        prob_s = F.softmax(predictions_stu_s, dim=1)
+
+        if args.pl_source == 'mean':
+            prob_pl = (prob_t + prob_s) / 2.0
+        else:
+            prob_pl = prob_t
+        pseudo_label = prob_pl.argmax(dim=1)
 
         # only basic pseudo-label loss
         loss = F.cross_entropy(predictions_stu_s, pseudo_label)
@@ -201,7 +213,11 @@ def main():
         fold_dir = 'full'
 
     here = '/data0/grchen/SFDA_MIS_TestSys'
-    args.out = osp.join(here, 'logs_target', args.dataset, args.target, args.note, fold_dir)
+    if args.out_root is not None:
+        out_base = osp.abspath(args.out_root)
+    else:
+        out_base = osp.join(here, 'logs_target')
+    args.out = osp.join(out_base, args.dataset, args.target, args.note, fold_dir)
     if not osp.exists(args.out):
         os.makedirs(args.out)
     args.out_file = open(osp.join(args.out, 'result.txt'), 'w')

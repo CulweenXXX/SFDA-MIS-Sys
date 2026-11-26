@@ -7,7 +7,7 @@ export PYTHONPATH=.
 
 TARGET=D
 FOLD_JSON=./kfold_splits/mms/kfold_${TARGET}.json
-NOTE=IPLC_noSkip
+NOTE=IPLC_noSkip_lr5e-4
 
 # run_fold <fold编号> <GPU编号>
 run_fold() {
@@ -22,13 +22,17 @@ run_fold() {
         --fold-id "${fold}" \
         --note "${NOTE}" \
         --epoch 20 \
-        --interval-valid 5 \
-        --lr 1e-6 \
+        --interval-valid 1 \
+        --lr 5e-4 \
         --skip-empty-slices False
 }
 
-run_fold 0 0 & run_fold 1 1 & wait
-run_fold 2 0 & run_fold 3 1 & wait
+run_fold 0 0 & 
+run_fold 1 1 & 
+run_fold 2 2 & 
+run_fold 3 3 & 
+wait
+
 run_fold 4 0
 
 
